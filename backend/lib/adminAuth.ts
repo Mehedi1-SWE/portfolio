@@ -1,8 +1,10 @@
 
 import { NextResponse } from "next/server";
-import { createHmac, timingSafeEqual } from "crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 const COOKIE_NAME = "portfolio_admin";
+const SESSION_DURATION = 60 * 60 * 8;
+const MAX_SESSION_TOKEN_LENGTH = 1024;
 
 function getSessionSecret() {
   return process.env.ADMIN_SESSION_SECRET;
@@ -17,7 +19,7 @@ export function createAdminSession() {
 
   const payload = Buffer.from(
     JSON.stringify({
-      exp: Math.floor(Date.now() / 1000) + 60 * 60 * 8,
+      exp: Math.floor(Date.now() / 1000) + SESSION_DURATION,
     })
   ).toString("base64url");
 
@@ -30,39 +32,58 @@ export function createAdminSession() {
 
 function isValidSession(token: string) {
   const secret = getSessionSecret();
-  if (!secret) return false;
+
+  if (
+    !secret ||
+    !token ||
+    token.length > MAX_SESSION_TOKEN_LENGTH
+  ) {
+    return false;
+  }
 
   const parts = token.split(".");
+
   if (parts.length !== 2) return false;
 
   const [payload, signature] = parts;
+
+  if (
+    !/^[A-Za-z0-9_-]+$/.test(payload) ||
+    !/^[A-Za-z0-9_-]+$/.test(signature)
+  ) {
+    return false;
+  }
 
   const expectedSignature = createHmac("sha256", secret)
     .update(payload)
     .digest();
 
-  let actualSignature: Buffer;
-
-  try {
-    actualSignature = Buffer.from(signature, "base64url");
-  } catch {
-    return false;
-  }
+  const actualSignature = Buffer.from(signature, "base64url");
 
   if (
     actualSignature.length !== expectedSignature.length ||
+    actualSignature.toString("base64url") !== signature ||
     !timingSafeEqual(actualSignature, expectedSignature)
   ) {
     return false;
   }
 
   try {
-    const data = JSON.parse(
+    const data: unknown = JSON.parse(
       Buffer.from(payload, "base64url").toString("utf8")
     );
 
-    return typeof data.exp === "number" &&
-      data.exp > Math.floor(Date.now() / 1000);
+    if (
+      !data ||
+      typeof data !== "object" ||
+      !("exp" in data) ||
+      typeof data.exp !== "number" ||
+      !Number.isSafeInteger(data.exp)
+    ) {
+      return false;
+    }
+
+    return data.exp > Math.floor(Date.now() / 1000);
   } catch {
     return false;
   }
