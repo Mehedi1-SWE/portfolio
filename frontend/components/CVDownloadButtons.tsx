@@ -59,7 +59,7 @@ export function CVDownloadButtons() {
           >
             {item.slug === "europass" ? (
               <>
-                <span className="flex items-center gap-2">
+                <span className="flex min-w-0 items-center gap-1.5">
                   <span className="flex h-[28px] w-[38px] shrink-0 items-center justify-center rounded-[2px] bg-[#0757B8]">
                     <svg width="25" height="21" viewBox="0 0 72 60" xmlns="http://www.w3.org/2000/svg">
                       <g fill="#FFD700">
@@ -78,7 +78,7 @@ export function CVDownloadButtons() {
                       </g>
                     </svg>
                   </span>
-                  <span className="whitespace-nowrap text-[14px] font-bold">
+                  <span className="whitespace-nowrap text-[12px] font-bold sm:text-[13px]">
                     <span className="text-[#7030A0]">europass</span>
                     <span className="ml-1 text-[#292521]">CV</span>
                   </span>
@@ -93,7 +93,7 @@ export function CVDownloadButtons() {
                     strokeWidth={2.2}
                     className={index === 0 ? "shrink-0" : "shrink-0 text-[#2563EB]"}
                   />
-                  <span className="whitespace-nowrap text-[14px] font-bold">{item.label}</span>
+                  <span className="min-w-0 whitespace-normal break-words text-left text-[12px] font-bold leading-tight sm:text-[13px]">{item.label}</span>
                 </span>
                 <Download
                   size={18}
