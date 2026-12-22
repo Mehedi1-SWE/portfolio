@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import { connectMongoDB } from "@/lib/mongodb";
 import { requireAdmin } from "@/lib/adminAuth";
 import { Project } from "@/models/Project";
+import { withGeneratedTranslations } from "@/lib/translateContent";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -37,9 +38,15 @@ export async function PATCH(request: Request, context: Context) {
 
     await connectMongoDB();
 
+    const existing = await Project.findById(id).lean();
+    if (!existing) {
+      return NextResponse.json({ error: "Record not found." }, { status: 404 });
+    }
+    const merged = { ...existing, ...body };
+    const translated = await withGeneratedTranslations(merged);
     const record = await Project.findByIdAndUpdate(
       id,
-      body,
+      translated,
       { new: true, runValidators: true }
     );
 
