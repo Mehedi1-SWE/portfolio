@@ -93,11 +93,15 @@ export function TopBar() {
       const selected = (event as CustomEvent<string>).detail;
       syncLanguage(selected);
     };
-    window.addEventListener("portfolio-language-change", onLanguageChange);
-    window.addEventListener("storage", (event) => {
+    const onStorageChange = (event: StorageEvent) => {
       if (event.key === "portfolio-language") syncLanguage(event.newValue || "EN");
-    });
-    return () => window.removeEventListener("portfolio-language-change", onLanguageChange);
+    };
+    window.addEventListener("portfolio-language-change", onLanguageChange);
+    window.addEventListener("storage", onStorageChange);
+    return () => {
+      window.removeEventListener("portfolio-language-change", onLanguageChange);
+      window.removeEventListener("storage", onStorageChange);
+    };
   }, []);
 
   return (
