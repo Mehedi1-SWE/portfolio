@@ -96,15 +96,18 @@ export function TopBar() {
     const onStorageChange = (event: StorageEvent) => {
       if (event.key === "portfolio-language") syncLanguage(event.newValue || "EN");
     };
+    const onWindowFocus = () => syncLanguage();
+    const onPageShow = () => syncLanguage();
+
     window.addEventListener("portfolio-language-change", onLanguageChange);
     window.addEventListener("storage", onStorageChange);
-    window.addEventListener("focus", syncLanguage);
-    window.addEventListener("pageshow", syncLanguage);
+    window.addEventListener("focus", onWindowFocus);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       window.removeEventListener("portfolio-language-change", onLanguageChange);
       window.removeEventListener("storage", onStorageChange);
-      window.removeEventListener("focus", syncLanguage);
-      window.removeEventListener("pageshow", syncLanguage);
+      window.removeEventListener("focus", onWindowFocus);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, []);
 
