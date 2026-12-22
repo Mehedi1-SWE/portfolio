@@ -450,7 +450,7 @@ export function TopBar() {
 
           {/* Language */}
 
-          <div className="relative">
+          <div className="relative" data-no-translate="true">
             <button
               type="button"
               aria-label={`Language: ${selectedLanguage.label}`}
