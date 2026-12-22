@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { connectMongoDB } from "@/lib/mongodb";
 import { requireAdmin } from "@/lib/adminAuth";
 import { Project } from "@/models/Project";
+import { withGeneratedTranslations } from "@/lib/translateContent";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +42,8 @@ export async function POST(request: Request) {
 
     await connectMongoDB();
 
-    const project = await Project.create(body);
+    const translatedBody = await withGeneratedTranslations(body);
+    const project = await Project.create(translatedBody);
 
     return NextResponse.json(project, { status: 201 });
   } catch (error) {
