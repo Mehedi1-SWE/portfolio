@@ -98,9 +98,13 @@ export function TopBar() {
     };
     window.addEventListener("portfolio-language-change", onLanguageChange);
     window.addEventListener("storage", onStorageChange);
+    window.addEventListener("focus", syncLanguage);
+    window.addEventListener("pageshow", syncLanguage);
     return () => {
       window.removeEventListener("portfolio-language-change", onLanguageChange);
       window.removeEventListener("storage", onStorageChange);
+      window.removeEventListener("focus", syncLanguage);
+      window.removeEventListener("pageshow", syncLanguage);
     };
   }, []);
 
