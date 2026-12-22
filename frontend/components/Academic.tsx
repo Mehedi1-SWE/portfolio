@@ -28,7 +28,7 @@ const fallbackCoursework = [
 async function getAcademicItems(): Promise<AcademicItem[]> {
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
   try {
-    const response = await fetch(`${apiBaseUrl}/api/academic`, { cache: "no-store" });
+    const response = await fetch(`${apiBaseUrl}/api/academic`, { next: { revalidate: 60 } });
     if (!response.ok) throw new Error("Unable to load academic projects and coursework.");
     const records = await response.json();
     return Array.isArray(records) ? records.filter((item) => item.category === "academic-project" || item.category === "coursework") : [];
