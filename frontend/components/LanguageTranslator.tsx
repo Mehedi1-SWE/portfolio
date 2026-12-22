@@ -96,7 +96,6 @@ const translations: Record<Exclude<Language, "EN">, Record<string, string>> = {
     "Practical stack · engineering fundamentals · production-ready workflows": "Stack prática · fundamentos de engenharia · processos prontos para produção",
     "What I Can Do": "O que posso fazer",
     "Development capabilities focused on practical requirements, maintainable code and user-friendly web experiences.": "Capacidades de desenvolvimento focadas em requisitos práticos, código de fácil manutenção e experiências web intuitivas.",
-    "Full-Stack Development": "Desenvolvimento Full-Stack",
     "End-to-end web application development, connecting responsive interfaces, backend services and databases.": "Desenvolvimento completo de aplicações web, conectando interfaces responsivas, serviços backend e bancos de dados.",
     "Responsive, accessible user interfaces built with Next.js, React, TypeScript and Tailwind CSS.": "Interfaces responsivas e acessíveis criadas com Next.js, React, TypeScript e Tailwind CSS.",
     "Backend & APIs": "Backend e APIs",
@@ -437,6 +436,8 @@ function translateDocument(language: Language) {
   }
 
   nodes.forEach((node) => {
+    if (node.parentElement?.closest("[data-no-translate]")) return;
+
     if (!originalText.has(node)) {
       originalText.set(node, node.nodeValue ?? "");
     }
@@ -459,6 +460,8 @@ function translateDocument(language: Language) {
   document.querySelectorAll<HTMLElement>(
     "[placeholder], [aria-label], [title]"
   ).forEach((element) => {
+    if (element.closest("[data-no-translate]")) return;
+
     let originals = originalAttributes.get(element);
 
     if (!originals) {

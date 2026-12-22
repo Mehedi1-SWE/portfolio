@@ -14,6 +14,8 @@ const projectSchema = new Schema(
         githubUrl: { type: String, trim: true },
         liveUrl: { type: String, trim: true },
         featured: { type: Boolean, default: false },
+        translations: { type: Schema.Types.Mixed, default: {} },
+        translationStatus: { type: String, enum: ["complete", "pending"], default: "pending" },
     },
     { timestamps: true }
 );

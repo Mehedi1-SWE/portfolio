@@ -82,9 +82,33 @@ export function TopBar() {
   const [isLanguageMenuOpen, setIsLanguageMenuOpen] = useState(false);
 
   useEffect(() => {
-    const saved = localStorage.getItem("portfolio-language");
-    const language = languages.find((item) => item.code === saved);
-    if (language) setSelectedLanguage(language);
+    const syncLanguage = (code?: string) => {
+      const saved = code || localStorage.getItem("portfolio-language") || "EN";
+      const language = languages.find((item) => item.code === saved) || languages[0];
+      setSelectedLanguage(language);
+    };
+
+    syncLanguage();
+    const onLanguageChange = (event: Event) => {
+      const selected = (event as CustomEvent<string>).detail;
+      syncLanguage(selected);
+    };
+    const onStorageChange = (event: StorageEvent) => {
+      if (event.key === "portfolio-language") syncLanguage(event.newValue || "EN");
+    };
+    const onWindowFocus = () => syncLanguage();
+    const onPageShow = () => syncLanguage();
+
+    window.addEventListener("portfolio-language-change", onLanguageChange);
+    window.addEventListener("storage", onStorageChange);
+    window.addEventListener("focus", onWindowFocus);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("portfolio-language-change", onLanguageChange);
+      window.removeEventListener("storage", onStorageChange);
+      window.removeEventListener("focus", onWindowFocus);
+      window.removeEventListener("pageshow", onPageShow);
+    };
   }, []);
 
   return (
@@ -450,7 +474,7 @@ export function TopBar() {
 
           {/* Language */}
 
-          <div className="relative">
+          <div className="relative" data-no-translate>
             <button
               type="button"
               aria-label={`Language: ${selectedLanguage.label}`}
