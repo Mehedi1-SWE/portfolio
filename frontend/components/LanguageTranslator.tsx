@@ -428,7 +428,13 @@ function translateDocument(language: Language) {
   document.documentElement.lang = language.toLowerCase();
 
   const dictionary = language === "EN" ? {} : translations[language];
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return (node.parentElement?.closest("[data-no-translate]"))
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT;
+    }
+  });
   const nodes: Text[] = [];
 
   while (walker.nextNode()) {
@@ -458,6 +464,7 @@ function translateDocument(language: Language) {
   document.querySelectorAll<HTMLElement>(
     "[placeholder], [aria-label], [title]"
   ).forEach((element) => {
+    if (element.closest("[data-no-translate]")) return;
     let originals = originalAttributes.get(element);
 
     if (!originals) {
