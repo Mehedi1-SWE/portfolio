@@ -82,9 +82,22 @@ export function TopBar() {
   const [isLanguageMenuOpen, setIsLanguageMenuOpen] = useState(false);
 
   useEffect(() => {
-    const saved = localStorage.getItem("portfolio-language");
-    const language = languages.find((item) => item.code === saved);
-    if (language) setSelectedLanguage(language);
+    const syncLanguage = (code?: string) => {
+      const saved = code || localStorage.getItem("portfolio-language") || "EN";
+      const language = languages.find((item) => item.code === saved) || languages[0];
+      setSelectedLanguage(language);
+    };
+
+    syncLanguage();
+    const onLanguageChange = (event: Event) => {
+      const selected = (event as CustomEvent<string>).detail;
+      syncLanguage(selected);
+    };
+    window.addEventListener("portfolio-language-change", onLanguageChange);
+    window.addEventListener("storage", (event) => {
+      if (event.key === "portfolio-language") syncLanguage(event.newValue || "EN");
+    });
+    return () => window.removeEventListener("portfolio-language-change", onLanguageChange);
   }, []);
 
   return (
