@@ -436,6 +436,8 @@ function translateDocument(language: Language) {
   }
 
   nodes.forEach((node) => {
+    if (node.parentElement?.closest("[data-no-translate]")) return;
+
     if (!originalText.has(node)) {
       originalText.set(node, node.nodeValue ?? "");
     }
@@ -458,6 +460,8 @@ function translateDocument(language: Language) {
   document.querySelectorAll<HTMLElement>(
     "[placeholder], [aria-label], [title]"
   ).forEach((element) => {
+    if (element.closest("[data-no-translate]")) return;
+
     let originals = originalAttributes.get(element);
 
     if (!originals) {
