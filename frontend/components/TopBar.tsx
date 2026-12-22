@@ -474,10 +474,10 @@ export function TopBar() {
 
           {/* Language */}
 
-          <div className="relative">
+          <div className="relative" data-no-translate>
             <button
               type="button"
-              aria-label={`Language: ${selectedLanguage.label}`}
+              aria-label={`Language: ${selectedLanguage.label}`
               aria-haspopup="listbox"
               aria-expanded={isLanguageMenuOpen}
               onClick={() => setIsLanguageMenuOpen(!isLanguageMenuOpen)}
