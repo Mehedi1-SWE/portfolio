@@ -93,7 +93,7 @@ export function CVDownloadButtons() {
                     strokeWidth={2.2}
                     className={index === 0 ? "shrink-0" : "shrink-0 text-[#2563EB]"}
                   />
-                  <span className="whitespace-nowrap text-[14px] font-bold">{item.label}</span>
+                  <span className="min-w-0 flex-1 whitespace-normal break-words text-center text-[13px] font-bold leading-tight">{item.label}</span>
                 </span>
                 <Download
                   size={18}
