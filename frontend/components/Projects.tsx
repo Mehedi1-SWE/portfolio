@@ -58,28 +58,6 @@ export function Projects() {
     };
     window.addEventListener("portfolio-language-change", onLanguageChange);
 
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
-    if (apiUrl) {
-      fetch(`${apiUrl}/api/projects`, { cache: "no-store" })
-        .then((response) => {
-          if (!response.ok) throw new Error("Could not load projects");
-          return response.json();
-        })
-        .then((records: ProjectRecord[]) => {
-          if (!Array.isArray(records) || records.length === 0) return;
-          setProjects(records.map((record) => ({
-            id: record._id,
-            title: localized(record, "title", getLanguage()) || record.title,
-            category: localized(record, "category", getLanguage()) || record.category || "Project",
-            description: localized(record, "description", getLanguage()) || record.description,
-            stack: Array.isArray(record.technologies) ? record.technologies : [],
-            demo: record.liveUrl || undefined,
-            github: record.githubUrl || undefined,
-          })));
-        })
-        .catch((error) => console.error("Projects API:", error));
-    }
-
     return () => window.removeEventListener("portfolio-language-change", onLanguageChange);
   }, []);
 
