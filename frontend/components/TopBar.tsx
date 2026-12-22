@@ -67,11 +67,14 @@ const socialItems = [
   },
 ] as const;
 
+
 const languages = [
   { code: "EN", label: "English" },
   { code: "PT", label: "Português" },
   { code: "FR", label: "Français" },
+  { code: "ES", label: "Español" },
 ] as const;
+
 
 export function TopBar() {
   const [showWeChat, setShowWeChat] = useState(false);

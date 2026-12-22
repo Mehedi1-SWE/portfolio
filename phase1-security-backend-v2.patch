@@ -1,0 +1,202 @@
+diff --git a/backend/lib/rateLimit.ts b/backend/lib/rateLimit.ts
+new file mode 100644
+--- /dev/null
++++ b/backend/lib/rateLimit.ts
+@@ -0,0 +1,83 @@
++import { createHash } from "node:crypto";
++import mongoose from "mongoose";
++import { connectMongoDB } from "@/lib/mongodb";
++
++type RateLimitResult = {
++  allowed: boolean;
++  retryAfterSeconds: number;
++};
++
++let indexPromise: Promise<string> | undefined;
++
++/**
++ * MongoDB-backed fixed-window rate limiter.
++ * Counters are shared between serverless instances using the same database.
++ */
++export async function checkRateLimit(
++  scope: string,
++  clientIp: string,
++  limit: number,
++  windowMs: number
++): Promise<RateLimitResult> {
++  await connectMongoDB();
++
++  const collection = mongoose.connection.collection("api_rate_limits");
++
++  indexPromise ??= collection.createIndex(
++    { expiresAt: 1 },
++    { expireAfterSeconds: 0, name: "api_rate_limits_ttl" }
++  );
++  await indexPromise;
++
++  const now = new Date();
++  const windowEnd = new Date(now.getTime() + windowMs);
++  const id = createHash("sha256")
++    .update(`${scope}:${clientIp}`)
++    .digest("hex");
++
++  await collection.updateOne(
++    { _id: id },
++    [
++      {
++        $set: {
++          count: {
++            $cond: [
++              { $gt: ["$expiresAt", now] },
++              { $add: [{ $ifNull: ["$count", 0] }, 1] },
++              1,
++            ],
++          },
++          expiresAt: {
++            $cond: [
++              { $gt: ["$expiresAt", now] },
++              "$expiresAt",
++              windowEnd,
++            ],
++          },
++        },
++      },
++    ],
++    { upsert: true }
++  );
++
++  const counter = await collection.findOne({ _id: id });
++  const count = Number(counter?.count ?? limit + 1);
++  const expiresAt =
++    counter?.expiresAt instanceof Date ? counter.expiresAt : windowEnd;
++
++  return {
++    allowed: count <= limit,
++    retryAfterSeconds: Math.max(
++      1,
++      Math.ceil((expiresAt.getTime() - now.getTime()) / 1000)
++    ),
++  };
++}
++
++export function getClientIp(request: Request): string {
++  return (
++    request.headers.get("x-real-ip")?.trim() ||
++    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
++    "unknown"
++  );
++}
+diff --git a/backend/app/api/admin/login/route.ts b/backend/app/api/admin/login/route.ts
+--- a/backend/app/api/admin/login/route.ts
++++ b/backend/app/api/admin/login/route.ts
+@@ -1,5 +1,6 @@
+ import { NextResponse } from "next/server";
+ import { createAdminSession } from "@/lib/adminAuth";
++import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+ import { timingSafeEqual } from "crypto";
+ 
+ export async function POST(request: Request) {
+@@ -13,9 +14,42 @@
+   }
+ 
+   try {
+-    const body = await request.json();
++    const rate = await checkRateLimit(
++      "admin-login",
++      getClientIp(request),
++      5,
++      15 * 60 * 1000
++    );
+ 
+-    if (!body || typeof body.key !== "string") {
++    if (!rate.allowed) {
++      return NextResponse.json(
++        { error: "Too many login attempts. Try again later." },
++        {
++          status: 429,
++          headers: { "Retry-After": String(rate.retryAfterSeconds) },
++        }
++      );
++    }
++
++    const contentLength = Number(request.headers.get("content-length") || 0);
++    if (contentLength > 4096) {
++      return NextResponse.json(
++        { error: "Request is too large." },
++        { status: 413 }
++      );
++    }
++
++    const rawBody = await request.text();
++    if (Buffer.byteLength(rawBody, "utf8") > 4096) {
++      return NextResponse.json(
++        { error: "Request is too large." },
++        { status: 413 }
++      );
++    }
++
++    const body = JSON.parse(rawBody);
++
++    if (!body || typeof body.key !== "string" || body.key.length > 1024) {
+       return NextResponse.json(
+         { error: "Invalid request." },
+         { status: 400 }
+diff --git a/backend/app/api/contact/route.ts b/backend/app/api/contact/route.ts
+--- a/backend/app/api/contact/route.ts
++++ b/backend/app/api/contact/route.ts
+@@ -1,10 +1,44 @@
+ import { NextResponse } from "next/server";
+ import { connectMongoDB } from "@/lib/mongodb";
+ import { Contact } from "@/models/Contact";
++import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+ 
+ export async function POST(request: Request) {
+   try {
+-    const body = await request.json();
++    const rate = await checkRateLimit(
++      "contact",
++      getClientIp(request),
++      5,
++      10 * 60 * 1000
++    );
++
++    if (!rate.allowed) {
++      return NextResponse.json(
++        { error: "Too many messages. Please try again later." },
++        {
++          status: 429,
++          headers: { "Retry-After": String(rate.retryAfterSeconds) },
++        }
++      );
++    }
++
++    const contentLength = Number(request.headers.get("content-length") || 0);
++    if (contentLength > 16 * 1024) {
++      return NextResponse.json(
++        { error: "Request is too large." },
++        { status: 413 }
++      );
++    }
++
++    const rawBody = await request.text();
++    if (Buffer.byteLength(rawBody, "utf8") > 16 * 1024) {
++      return NextResponse.json(
++        { error: "Request is too large." },
++        { status: 413 }
++      );
++    }
++
++    const body = JSON.parse(rawBody);
+ 
+     if (!body || typeof body !== "object" || Array.isArray(body)) {
+       return NextResponse.json(
+diff --git a/backend/.env.example b/backend/.env.example
+--- a/backend/.env.example
++++ b/backend/.env.example
+@@ -1,5 +1,6 @@
+ MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>/<database>
+ ADMIN_API_KEY=replace-with-a-long-random-secret
++ADMIN_SESSION_SECRET=replace-with-a-different-long-random-secret
+ RESEND_API_KEY=
+ CONTACT_TO_EMAIL=mehedi.se4@gmail.com
+ CONTACT_FROM_EMAIL=Portfolio <onboarding@resend.dev>

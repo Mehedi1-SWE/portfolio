@@ -1,0 +1,357 @@
+--- a/backend/lib/rateLimit.ts
++++ b/backend/lib/rateLimit.ts
+@@ -0,0 +1,85 @@
++import { createHash } from "node:crypto";
++import mongoose from "mongoose";
++import { connectMongoDB } from "@/lib/mongodb";
++
++type RateLimitResult = {
++  allowed: boolean;
++  remaining: number;
++  retryAfterSeconds: number;
++};
++
++let indexPromise: Promise<string> | undefined;
++
++/**
++ * MongoDB-backed fixed-window limiter. Unlike process memory, counters are
++ * shared by serverless instances. The caller must provide a trusted client IP.
++ */
++export async function checkRateLimit(
++  scope: string,
++  clientIp: string,
++  limit: number,
++  windowMs: number
++): Promise<RateLimitResult> {
++  await connectMongoDB();
++
++  const collection = mongoose.connection.collection("api_rate_limits");
++  indexPromise ??= collection.createIndex(
++    { expiresAt: 1 },
++    { expireAfterSeconds: 0, name: "api_rate_limits_ttl" }
++  );
++  await indexPromise;
++
++  const now = new Date();
++  const expiresAt = new Date(now.getTime() + windowMs);
++  const id = createHash("sha256")
++    .update(`${scope}:${clientIp}`)
++    .digest("hex");
++
++  const doc = await collection.findOneAndUpdate(
++    { _id: id },
++    [
++      {
++        $set: {
++          count: {
++            $cond: [
++              { $gt: ["$expiresAt", now] },
++              { $add: [{ $ifNull: ["$count", 0] }, 1] },
++              1,
++            ],
++          },
++          expiresAt: {
++            $cond: [
++              { $gt: ["$expiresAt", now] },
++              "$expiresAt",
++              expiresAt,
++            ],
++          },
++        },
++      },
++    ],
++    { upsert: true, returnDocument: "after" }
++  );
++
++  const count = Number(doc?.count ?? limit + 1);
++  const resetAt = doc?.expiresAt instanceof Date ? doc.expiresAt : expiresAt;
++  const retryAfterSeconds = Math.max(
++    1,
++    Math.ceil((resetAt.getTime() - now.getTime()) / 1000)
++  );
++
++  return {
++    allowed: count <= limit,
++    remaining: Math.max(0, limit - count),
++    retryAfterSeconds,
++  };
++}
++
++export function getClientIp(request: Request): string {
++  // On Vercel, x-real-ip is set by the platform and is preferred over the
++  // client-controlled portion of x-forwarded-for.
++  return (
++    request.headers.get("x-real-ip")?.trim() ||
++    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
++    "unknown"
++  );
++}
+--- a/backend/app/api/admin/login/route.ts
++++ b/backend/app/api/admin/login/route.ts
+@@ -1,5 +1,6 @@
+ import { NextResponse } from "next/server";
+ import { createAdminSession } from "@/lib/adminAuth";
++import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+ import { timingSafeEqual } from "crypto";
+ 
+ export async function POST(request: Request) {
+@@ -13,9 +14,26 @@
+   }
+ 
+   try {
+-    const body = await request.json();
++    const rate = await checkRateLimit("admin-login", getClientIp(request), 5, 15 * 60 * 1000);
++    if (!rate.allowed) {
++      return NextResponse.json(
++        { error: "Too many login attempts. Try again later." },
++        { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } }
++      );
++    }
+ 
+-    if (!body || typeof body.key !== "string") {
++    const contentLength = Number(request.headers.get("content-length") || 0);
++    if (contentLength > 4096) {
++      return NextResponse.json({ error: "Request is too large." }, { status: 413 });
++    }
++
++    const rawBody = await request.text();
++    if (Buffer.byteLength(rawBody, "utf8") > 4096) {
++      return NextResponse.json({ error: "Request is too large." }, { status: 413 });
++    }
++
++    const body = JSON.parse(rawBody);
++    if (!body || typeof body.key !== "string" || body.key.length > 1024) {
+       return NextResponse.json(
+         { error: "Invalid request." },
+         { status: 400 }
+--- a/backend/app/api/contact/route.ts
++++ b/backend/app/api/contact/route.ts
+@@ -1,10 +1,29 @@
+ import { NextResponse } from "next/server";
+ import { connectMongoDB } from "@/lib/mongodb";
+ import { Contact } from "@/models/Contact";
++import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+ 
+ export async function POST(request: Request) {
+   try {
+-    const body = await request.json();
++    const rate = await checkRateLimit("contact", getClientIp(request), 5, 10 * 60 * 1000);
++    if (!rate.allowed) {
++      return NextResponse.json(
++        { error: "Too many messages. Please try again later." },
++        { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } }
++      );
++    }
++
++    const contentLength = Number(request.headers.get("content-length") || 0);
++    if (contentLength > 16 * 1024) {
++      return NextResponse.json({ error: "Request is too large." }, { status: 413 });
++    }
++
++    const rawBody = await request.text();
++    if (Buffer.byteLength(rawBody, "utf8") > 16 * 1024) {
++      return NextResponse.json({ error: "Request is too large." }, { status: 413 });
++    }
++
++    const body = JSON.parse(rawBody);
+ 
+     if (!body || typeof body !== "object" || Array.isArray(body)) {
+       return NextResponse.json(
+@@ -37,7 +56,7 @@
+       );
+     }
+ 
+-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
++    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+       return NextResponse.json(
+         { error: "Please provide a valid email address." },
+         { status: 400 }
+--- a/backend/middleware.ts
++++ b/backend/middleware.ts
+@@ -1,6 +1,6 @@
+ import { NextRequest, NextResponse } from "next/server";
+ 
+-const allowedMethods = "POST, OPTIONS";
++const allowedMethods = "GET, POST, PATCH, DELETE, OPTIONS";
+ const allowedHeaders = "Content-Type";
+ 
+ export function middleware(request: NextRequest) {
+@@ -9,13 +9,15 @@
+   const allowedOrigin = configuredOrigin && origin === configuredOrigin ? origin : "";
+ 
+   if (request.method === "OPTIONS") {
++    if (!allowedOrigin) {
++      return new NextResponse(null, { status: 403 });
++    }
++
+     const response = new NextResponse(null, { status: 204 });
+-    if (allowedOrigin) {
+-      response.headers.set("Access-Control-Allow-Origin", allowedOrigin);
+-      response.headers.set("Access-Control-Allow-Methods", allowedMethods);
+-      response.headers.set("Access-Control-Allow-Headers", allowedHeaders);
+-      response.headers.set("Vary", "Origin");
+-    }
++    response.headers.set("Access-Control-Allow-Origin", allowedOrigin);
++    response.headers.set("Access-Control-Allow-Methods", allowedMethods);
++    response.headers.set("Access-Control-Allow-Headers", allowedHeaders);
++    response.headers.set("Vary", "Origin");
+     return response;
+   }
+ 
+@@ -27,4 +29,4 @@
+   return response;
+ }
+ 
+-export const config = { matcher: ["/api/contact"] };
++export const config = { matcher: ["/api/:path*"] };
+--- a/backend/app/api/academic/upload/route.ts
++++ b/backend/app/api/academic/upload/route.ts
+@@ -6,6 +6,29 @@
+ 
+ const MAX_FILE_SIZE = 10 * 1024 * 1024;
+ const ALLOWED_TYPES = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp"]);
++
++function matchesFileSignature(type: string, bytes: Uint8Array): boolean {
++  if (type === "application/pdf") {
++    return bytes.length >= 5 &&
++      bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 &&
++      bytes[3] === 0x46 && bytes[4] === 0x2d;
++  }
++  if (type === "image/png") {
++    return bytes.length >= 8 &&
++      bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e &&
++      bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a &&
++      bytes[6] === 0x1a && bytes[7] === 0x0a;
++  }
++  if (type === "image/jpeg") {
++    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
++  }
++  if (type === "image/webp") {
++    return bytes.length >= 12 &&
++      String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" &&
++      String.fromCharCode(...bytes.slice(8, 12)) === "WEBP";
++  }
++  return false;
++}
+ 
+ export async function POST(request: Request) {
+   const denied = requireAdmin(request);
+@@ -19,6 +42,11 @@
+   }
+ 
+   try {
++    const contentLength = Number(request.headers.get("content-length") || 0);
++    if (contentLength > MAX_FILE_SIZE + 1024 * 1024) {
++      return NextResponse.json({ error: "Upload request is too large." }, { status: 413 });
++    }
++
+     const formData = await request.formData();
+     const file = formData.get("file");
+     if (!(file instanceof File)) {
+@@ -31,6 +59,12 @@
+       return NextResponse.json({ error: "Only PDF, PNG, JPG and WEBP files are supported." }, { status: 400 });
+     }
+ 
++    const fileBytes = new Uint8Array(await file.arrayBuffer());
++    if (!matchesFileSignature(file.type, fileBytes)) {
++      return NextResponse.json({ error: "The file content does not match its declared type." }, { status: 400 });
++    }
++
++    const verifiedFile = new Blob([fileBytes], { type: file.type });
+     const timestamp = Math.floor(Date.now() / 1000).toString();
+     const requestedFolder = formData.get("folder");
+     const folder = requestedFolder === "cv" ? "portfolio/cv" : "portfolio/academic";
+@@ -38,7 +72,7 @@
+     const signature = createHash("sha1").update(signatureBase + apiSecret).digest("hex");
+ 
+     const uploadData = new FormData();
+-    uploadData.append("file", file);
++    uploadData.append("file", verifiedFile, file.name);
+     uploadData.append("api_key", apiKey);
+     uploadData.append("timestamp", timestamp);
+     uploadData.append("folder", folder);
+--- a/backend/app/api/academic/route.ts
++++ b/backend/app/api/academic/route.ts
+@@ -4,6 +4,12 @@
+ import { AcademicRecord } from "@/models/AcademicRecord";
+ 
+ export const dynamic = "force-dynamic";
++
++const allowedFields = [
++  "category", "title", "institution", "course", "technologies", "outcome",
++  "issuer", "result", "date", "expiryDate", "description", "credentialId",
++  "credentialUrl", "documentUrl", "isPublished", "sortOrder",
++] as const;
+ 
+ export async function GET(request: Request) {
+   try {
+@@ -26,8 +32,41 @@
+     if (!body || typeof body !== "object" || Array.isArray(body)) {
+       return NextResponse.json({ error: "Invalid academic record data." }, { status: 400 });
+     }
++
++    const unknownFields = Object.keys(body).filter(
++      (field) => !allowedFields.includes(field as (typeof allowedFields)[number])
++    );
++    if (unknownFields.length > 0) {
++      return NextResponse.json({ error: "Request contains unsupported fields." }, { status: 400 });
++    }
++
++    const recordData = Object.fromEntries(
++      allowedFields
++        .filter((field) => Object.prototype.hasOwnProperty.call(body, field))
++        .map((field) => [field, body[field]])
++    );
++
++    if (typeof recordData.title !== "string" || !recordData.title.trim()) {
++      return NextResponse.json({ error: "A title is required." }, { status: 400 });
++    }
++    if (typeof recordData.category !== "string") {
++      return NextResponse.json({ error: "A valid category is required." }, { status: 400 });
++    }
++    if (recordData.technologies !== undefined &&
++      (!Array.isArray(recordData.technologies) ||
++       !recordData.technologies.every((item) => typeof item === "string"))) {
++      return NextResponse.json({ error: "Technologies must be an array of text values." }, { status: 400 });
++    }
++    if (recordData.isPublished !== undefined && typeof recordData.isPublished !== "boolean") {
++      return NextResponse.json({ error: "isPublished must be a boolean." }, { status: 400 });
++    }
++    if (recordData.sortOrder !== undefined &&
++      (typeof recordData.sortOrder !== "number" || !Number.isFinite(recordData.sortOrder))) {
++      return NextResponse.json({ error: "sortOrder must be a finite number." }, { status: 400 });
++    }
++
+     await connectMongoDB();
+-    const record = await AcademicRecord.create(body);
++    const record = await AcademicRecord.create(recordData);
+     return NextResponse.json(record, { status: 201 });
+   } catch (error) {
+     console.error("Academic POST API error:", error);
+--- a/backend/lib/mongodb.ts
++++ b/backend/lib/mongodb.ts
+@@ -1,5 +1,4 @@
+ import mongoose from "mongoose";
+-import { setServers } from "node:dns";
+ 
+ declare global {
+     var mongooseCache: {
+@@ -25,9 +24,6 @@
+     if (cached.conn) return cached.conn;
+ 
+     if (!cached.promise) {
+-        // Use public DNS resolvers for MongoDB Atlas SRV lookups.
+-        setServers(["8.8.8.8", "8.8.4.4"]);
+-
+         cached.promise = mongoose.connect(uri, {
+             bufferCommands: false,
+         });
+--- a/backend/.env.example
++++ b/backend/.env.example
+@@ -1,5 +1,6 @@
+ MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>/<database>
+ ADMIN_API_KEY=replace-with-a-long-random-secret
++ADMIN_SESSION_SECRET=replace-with-a-different-long-random-secret
+ CONTACT_TO_EMAIL=mehedi.se4@gmail.com
+ CONTACT_FROM_EMAIL=Portfolio <onboarding@resend.dev>
+ FRONTEND_ORIGIN=https://your-frontend-project.vercel.app
